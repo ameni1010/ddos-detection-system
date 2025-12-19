@@ -1,0 +1,80 @@
+version: '3.8'
+
+services:
+  # Service de Machine Learning (Détection DDoS)
+  ml-service:
+    build: ./ml-service
+    container_name: ml-detection
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./ml-service/models:/app/models
+      - ./dataset:/app/dataset
+    environment:
+      - MODEL_PATH=/app/models/lstm_model.h5
+    networks:
+      - ddos-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Service Blockchain (Logging)
+  blockchain-service:
+    build: ./blockchain-service
+    container_name: blockchain-logger
+    ports:
+      - "5001:5001"
+    volumes:
+      - blockchain-data:/app/data
+    networks:
+      - ddos-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Contrôleur SDN Ryu
+  ryu-controller:
+    build: ./ryu-controller
+    container_name: ryu-sdn
+    ports:
+      - "6653:6653"  # Port OpenFlow
+      - "8080:8080"  # API REST
+    depends_on:
+      - ml-service
+      - blockchain-service
+    environment:
+      - ML_SERVICE_URL=http://ml-service:5000
+      - BLOCKCHAIN_URL=http://blockchain-service:5001
+    networks:
+      - ddos-net
+    command: ryu-manager controller.py --verbose
+
+  # Réseau Mininet
+  mininet:
+    build: ./mininet
+    container_name: mininet-network
+    privileged: true
+    depends_on:
+      - ryu-controller
+    environment:
+      - CONTROLLER_IP=ryu-controller
+      - CONTROLLER_PORT=6653
+    networks:
+      - ddos-net
+    stdin_open: true
+    tty: true
+
+networks:
+  ddos-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+volumes:
+  blockchain-data:
+    driver: local
